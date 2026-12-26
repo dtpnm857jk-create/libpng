@@ -910,6 +910,277 @@ test_quantize_arguments(void)
 }
 #endif /* PNG_READ_QUANTIZE_SUPPORTED */
 
+
+#ifdef PNG_APNG_SUPPORTED
+static char apng_last_error[128];
+
+static void PNGCBAPI
+apng_test_error(png_structp png_ptr, png_const_charp message)
+{
+   size_t len = strlen(message);
+
+   if (len >= sizeof(apng_last_error))
+      len = sizeof(apng_last_error) - 1;
+   memcpy(apng_last_error, message, len);
+   apng_last_error[len] = '\0';
+   png_longjmp(png_ptr, 1);
+}
+
+static void PNGCBAPI
+apng_test_warning(png_structp png_ptr, png_const_charp message)
+{
+   (void)png_ptr;
+   (void)message;
+}
+
+static int
+write_minimal_png(mem_buf *buf, int with_actl, png_uint_32 num_frames,
+    int hide_first)
+{
+   png_structp png_ptr;
+   png_infop info_ptr;
+   png_byte row[1];
+
+   buf->len = 0;
+   buf->pos = 0;
+
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, apng_test_error, apng_test_warning);
+   if (png_ptr == NULL)
+      return 1;
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   png_set_write_fn(png_ptr, buf, mem_write, mem_flush);
+   png_set_IHDR(png_ptr, info_ptr, 1, 1, 8, PNG_COLOR_TYPE_GRAY,
+       PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+#ifdef PNG_WRITE_APNG_SUPPORTED
+   if (with_actl)
+   {
+      png_set_acTL(png_ptr, info_ptr, num_frames, 0);
+      if (hide_first)
+         png_set_first_frame_is_hidden(png_ptr, info_ptr, 1);
+   }
+#else
+   (void)with_actl;
+   (void)num_frames;
+   (void)hide_first;
+#endif
+   png_write_info(png_ptr, info_ptr);
+   row[0] = 0x7f;
+   png_write_row(png_ptr, row);
+   if (with_actl && !hide_first && num_frames > 1)
+   {
+      static const png_byte iend_name[4] = { 'I', 'E', 'N', 'D' };
+      png_write_chunk(png_ptr, iend_name, NULL, 0);
+   }
+   else
+      png_write_end(png_ptr, info_ptr);
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+   return 0;
+}
+
+static int
+test_apng_hardening(void)
+{
+   mem_buf buf;
+   png_structp png_ptr;
+   png_infop info_ptr;
+   png_byte row[1];
+
+   /* 1. Reading a PNG with info_ptr == NULL must not dereference NULL in
+    * png_have_info() or png_push_read_chunk().
+    */
+   if (write_minimal_png(&buf, 0, 0, 0) != 0)
+   {
+      fprintf(stderr, "pnggetset: failed to write minimal PNG\n");
+      return 1;
+   }
+
+#ifdef PNG_SEQUENTIAL_READ_SUPPORTED
+   buf.pos = 0;
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, apng_test_error, apng_test_warning);
+   if (png_ptr == NULL)
+      return 1;
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr, "pnggetset: png_read_info(png_ptr, NULL) failed: %s\n",
+          apng_last_error);
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+   png_set_read_fn(png_ptr, &buf, mem_read);
+   png_read_info(png_ptr, NULL);
+   png_destroy_read_struct(&png_ptr, NULL, NULL);
+#endif
+
+#ifdef PNG_PROGRESSIVE_READ_SUPPORTED
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, apng_test_error, apng_test_warning);
+   if (png_ptr == NULL)
+      return 1;
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr, "pnggetset: png_process_data(png_ptr, NULL) failed: %s\n",
+          apng_last_error);
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+   png_set_progressive_read_fn(png_ptr, NULL, NULL, NULL, NULL);
+   png_process_data(png_ptr, NULL, buf.data, buf.len);
+   png_destroy_read_struct(&png_ptr, NULL, NULL);
+#endif
+
+#if defined(PNG_READ_APNG_SUPPORTED) && defined(PNG_WRITE_APNG_SUPPORTED)
+   /* 2. An acTL with num_frames == PNG_UINT_31_MAX and hidden first frame
+    * (no leading fcTL) must be rejected instead of overflowing num_frames.
+    */
+   if (write_minimal_png(&buf, 1, PNG_UINT_31_MAX, 0) != 0)
+   {
+      fprintf(stderr, "pnggetset: failed to write max-frames APNG\n");
+      return 1;
+   }
+
+   buf.pos = 0;
+   apng_last_error[0] = '\0';
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, apng_test_error, apng_test_warning);
+   if (png_ptr == NULL)
+      return 1;
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+   if (!setjmp(png_jmpbuf(png_ptr)))
+   {
+      png_set_read_fn(png_ptr, &buf, mem_read);
+      png_read_info(png_ptr, info_ptr);
+      fprintf(stderr,
+          "pnggetset: acTL num_frames overflow was not rejected\n");
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+      return 1;
+   }
+   png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+   if (strstr(apng_last_error, "Too many frames") == NULL)
+   {
+      fprintf(stderr, "pnggetset: unexpected overflow error: %s\n",
+          apng_last_error);
+      return 1;
+   }
+
+   /* 3. Premature IEND in png_read_frame_head must report "Not enough image
+    * data" instead of consuming IEND and reading past EOF.
+    */
+   if (write_minimal_png(&buf, 1, 2, 0) != 0)
+   {
+      fprintf(stderr, "pnggetset: failed to write truncated APNG\n");
+      return 1;
+   }
+
+   buf.pos = 0;
+   apng_last_error[0] = '\0';
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, apng_test_error, apng_test_warning);
+   if (png_ptr == NULL)
+      return 1;
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+   if (!setjmp(png_jmpbuf(png_ptr)))
+   {
+      png_set_read_fn(png_ptr, &buf, mem_read);
+      png_read_info(png_ptr, info_ptr);
+      png_read_row(png_ptr, row, NULL);
+      png_read_frame_head(png_ptr, info_ptr);
+      fprintf(stderr,
+          "pnggetset: premature IEND in png_read_frame_head not rejected\n");
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+      return 1;
+   }
+   png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+   if (strstr(apng_last_error, "Not enough image data") == NULL)
+   {
+      fprintf(stderr, "pnggetset: unexpected IEND error: %s\n",
+          apng_last_error);
+      return 1;
+   }
+
+   /* 4. png_read_frame_head NULL guards. */
+   png_read_frame_head(NULL, NULL);
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, apng_test_error, apng_test_warning);
+   if (png_ptr == NULL)
+      return 1;
+   if (!setjmp(png_jmpbuf(png_ptr)))
+   {
+      png_read_frame_head(png_ptr, NULL);
+      fprintf(stderr,
+          "pnggetset: png_read_frame_head(png_ptr, NULL) was not rejected\n");
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+   png_destroy_read_struct(&png_ptr, NULL, NULL);
+#endif
+
+#ifdef PNG_WRITE_APNG_SUPPORTED
+   /* 5. Writing acTL with num_frames == 1 and PNG_FIRST_FRAME_HIDDEN must be
+    * rejected instead of emitting an invalid 0-frame acTL chunk.
+    */
+   apng_last_error[0] = '\0';
+   if (write_minimal_png(&buf, 1, 1, 1) == 0)
+   {
+      fprintf(stderr,
+          "pnggetset: hidden first frame with num_frames==1 not rejected\n");
+      return 1;
+   }
+   if (strstr(apng_last_error, "Invalid num_frames") == NULL)
+   {
+      fprintf(stderr, "pnggetset: unexpected acTL write error: %s\n",
+          apng_last_error);
+      return 1;
+   }
+
+   /* 6. png_write_frame_head / png_write_frame_tail NULL guards. */
+   png_write_frame_head(NULL, NULL, NULL, 1, 1, 0, 0, 1, 1,
+       PNG_fcTL_DISPOSE_OP_NONE, PNG_fcTL_BLEND_OP_SOURCE);
+   png_write_frame_tail(NULL, NULL);
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, apng_test_error, apng_test_warning);
+   if (png_ptr == NULL)
+      return 1;
+   if (!setjmp(png_jmpbuf(png_ptr)))
+   {
+      png_write_frame_head(png_ptr, NULL, NULL, 1, 1, 0, 0, 1, 1,
+          PNG_fcTL_DISPOSE_OP_NONE, PNG_fcTL_BLEND_OP_SOURCE);
+      fprintf(stderr,
+          "pnggetset: png_write_frame_head(png_ptr, NULL) was not rejected\n");
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+   png_destroy_write_struct(&png_ptr, NULL);
+#endif
+
+   return 0;
+}
+#endif /* PNG_APNG_SUPPORTED */
+
 int
 main(void)
 {
@@ -999,6 +1270,18 @@ main(void)
    printf("Testing png_set_quantize argument checks... ");
    fflush(stdout);
    if (test_quantize_arguments() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#ifdef PNG_APNG_SUPPORTED
+   printf("Testing APNG bounds and NULL-safety checks... ");
+   fflush(stdout);
+   if (test_apng_hardening() != 0)
    {
       printf("FAIL\n");
       result = 1;

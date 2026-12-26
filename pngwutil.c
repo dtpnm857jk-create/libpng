@@ -1957,10 +1957,18 @@ png_write_acTL(png_struct *png_ptr,
 
    png_debug(1, "in png_write_acTL");
 
+   if (num_frames == 0 || num_frames > PNG_UINT_31_MAX)
+      png_error(png_ptr, "Invalid num_frames in acTL");
+
    png_ptr->num_frames_to_write = num_frames;
 
    if (png_ptr->apng_flags & PNG_FIRST_FRAME_HIDDEN)
+   {
+      if (num_frames <= 1)
+         png_error(png_ptr, "Invalid num_frames in acTL");
+
       num_frames--;
+   }
 
    png_save_uint_32(buf, num_frames);
    png_save_uint_32(buf + 4, num_plays);
@@ -1990,6 +1998,9 @@ png_write_fcTL(png_struct *png_ptr,
    png_ensure_fcTL_is_valid(png_ptr, width, height, x_offset, y_offset,
                             delay_num, delay_den, dispose_op, blend_op);
 
+   if (png_ptr->next_seq_num > PNG_UINT_31_MAX)
+      png_error(png_ptr, "Sequence number overflow in APNG stream");
+
    png_save_uint_32(buf, png_ptr->next_seq_num);
    png_save_uint_32(buf + 4, width);
    png_save_uint_32(buf + 8, height);
@@ -2009,6 +2020,12 @@ void /* PRIVATE */
 png_write_fdAT(png_struct *png_ptr, const png_byte *data, size_t length)
 {
    png_byte buf[4];
+
+   if (length > PNG_UINT_31_MAX - 4)
+      png_error(png_ptr, "Invalid fdAT chunk length");
+
+   if (png_ptr->next_seq_num > PNG_UINT_31_MAX)
+      png_error(png_ptr, "Sequence number overflow in APNG stream");
 
    png_write_chunk_header(png_ptr, png_fdAT, (png_uint_32)(4 + length));
 

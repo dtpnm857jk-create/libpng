@@ -198,6 +198,12 @@ png_read_frame_head(png_struct *png_ptr, png_info *info_ptr)
 
    png_debug(1, "Reading frame head");
 
+   if (png_ptr == NULL)
+      return;
+
+   if (info_ptr == NULL)
+      png_error(png_ptr, "Cannot read APNG frame: missing info_ptr");
+
    if (!(png_ptr->mode & PNG_HAVE_acTL))
       png_error(png_ptr, "Cannot read APNG frame: missing acTL");
 
@@ -249,6 +255,10 @@ png_read_frame_head(png_struct *png_ptr, png_info *info_ptr)
          {
             png_error(png_ptr, "Misplaced fdAT in APNG stream");
          }
+      }
+      else if (png_ptr->chunk_name == png_IEND)
+      {
+         png_error(png_ptr, "Not enough image data");
       }
       else
       {

@@ -2818,8 +2818,14 @@ png_handle_fcTL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 void /* PRIVATE */
 png_have_info(png_struct *png_ptr, png_info *info_ptr)
 {
+   if (info_ptr == NULL)
+      return;
+
    if ((info_ptr->valid & PNG_INFO_acTL) && !(info_ptr->valid & PNG_INFO_fcTL))
    {
+      if (info_ptr->num_frames >= PNG_UINT_31_MAX)
+         png_error(png_ptr, "Too many frames in acTL");
+
       png_ptr->apng_flags |= PNG_FIRST_FRAME_HIDDEN;
       info_ptr->num_frames++;
    }

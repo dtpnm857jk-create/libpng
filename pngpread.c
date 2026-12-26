@@ -201,7 +201,8 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
    chunk_name = png_ptr->chunk_name;
 
 #ifdef PNG_READ_APNG_SUPPORTED
-   if (png_ptr->num_frames_read > 0 &&
+   if (info_ptr != NULL &&
+       png_ptr->num_frames_read > 0 &&
        png_ptr->num_frames_read < info_ptr->num_frames)
    {
       if (chunk_name == png_IDAT)

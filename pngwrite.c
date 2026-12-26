@@ -1519,6 +1519,12 @@ png_write_frame_head(png_struct *png_ptr, png_info *info_ptr,
 {
    png_debug(1, "in png_write_frame_head");
 
+   if (png_ptr == NULL)
+      return;
+
+   if (info_ptr == NULL)
+      png_error(png_ptr, "Cannot write APNG frame: missing info_ptr");
+
    /* There is a chance this has been set after png_write_info was called,
     * so it would be set but not written. Is there a way to be sure?
     */
@@ -1541,6 +1547,9 @@ void PNGAPI
 png_write_frame_tail(png_struct *png_ptr, png_info *info_ptr)
 {
    png_debug(1, "in png_write_frame_tail");
+
+   if (png_ptr == NULL)
+      return;
 
    png_ptr->num_frames_written++;
 
